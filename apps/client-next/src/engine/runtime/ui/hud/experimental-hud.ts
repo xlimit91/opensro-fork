@@ -265,7 +265,7 @@ export function createExperimentalHud() {
 		================
 		*/
 		reset() {
-			draft = { ...experimentalOptions(), macroPreferences: saved.macroPreferences };
+			draft = experimentalOptions();
 		},
 		/*
 		================

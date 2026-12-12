@@ -760,6 +760,7 @@ const MACRO_CAST_CLOSE = 2;
 const MACRO_CAST_REFUSED = 2;
 const MACRO_CAST_CLOSE_BYTES = 6;
 const MACRO_CAST_OPEN_TOKEN_OFFSET = 10;
+const MACRO_EFFECT_ATTACH_OPCODE = 0xb419;
 const MACRO_CAST_CLOSE_TOKEN_OFFSET = 2;
 const ITEM_NOTICE_CATEGORY = 1;
 const ITEM_INTERACTION_REFUSAL = 0x35;
@@ -2193,10 +2194,8 @@ pending copy, and the next settings replay repairs what it commits.
 	// Port-only, custom (owner 2026-12-12): the Macro always casts its
 	// configured imbue at the start of an attack; it is the Macro's standard
 	// behaviour, not a switch. Manual selection and attacks never take it.
-	// The wait for its attachment is short and coating-specific: a server that
-	// never answers costs one attack, and the coating is then parked for this
-	// target instead of holding every later swing for the queue's full hold.
-	const MACRO_COATING_HOLD_MS = 600;
+	// Keep missing replies bounded without counting admission as attachment.
+	const MACRO_COATING_OPEN_MS = 600;
 	const macroCoating = {
 		target: 0,
 		tried: new Set<number>(),
@@ -5996,7 +5995,7 @@ Packet handling must not depend on which HUD panel is currently open.
 		receive( frame: WireFrame, now: number, chatSender?: EntityState, stallReceipt?: { title?: string; } ) {
 			const inventoryBefore = inventory.state().inventory;
 			// Every skill press is answered at once by B245 or B2CD.
-			const coatingAnswer = observeMacroCoating( frame );
+			const coatingAnswer = observeMacroCoating( frame, now );
 			if ( !coatingAnswer ) observeMacroAttack( frame, now );
 			const answer = coatingAnswer ? null : skillPressAnswer( frame, localGid );
 			if ( answer ) skillPress.answered( now );
@@ -7576,6 +7575,7 @@ Packet handling must not depend on which HUD panel is currently open.
 					} ),
 					target = targeting.receive( frame.opcode, frame.payload ),
 					fight = combat.receive( frame.opcode, frame.payload, now );
+				if ( fight && frame.opcode === MACRO_EFFECT_ATTACH_OPCODE ) observeMacroCoatingEffect();
 				const sources = combat.takeLocalDamageSources();
 				if ( sources.length && live && sroMacroEnabled ) {
 					const settings = sroMacro.view();
@@ -8848,7 +8848,7 @@ private refusal has no skill ID; the macro sends no other attack while
 waiting for this reply.
 ================
 	*/
-	function observeMacroCoating( frame: WireFrame ): boolean {
+	function observeMacroCoating( frame: WireFrame, now: number ): boolean {
 		const pending = macroCoating.pending;
 		if ( !pending || frame.opcode !== SKILL_CAST_RESULT_OPCODE ) return false;
 		if ( !pending.opened && frame.payload[0] === MACRO_CAST_REFUSED ) {
@@ -8857,8 +8857,26 @@ waiting for this reply.
 		}
 		const cast = ownCastTarget( frame.payload, localGid );
 		if ( cast?.skill !== pending.skill || cast.target !== localGid ) return false;
-		pending.opened = true;
+		if ( !pending.opened && now <= pending.until ) {
+			pending.opened = true;
+			pending.until = now + MACRO_SKILL_QUEUE_HOLD_MS;
+		}
 		return true;
+	}
+	/*
+================
+observeMacroCoatingEffect
+
+Combat appends the decoded B419. Record success on receipt, even if the
+effect expires before the hunt loop can take another step.
+================
+	*/
+	function observeMacroCoatingEffect() {
+		const effect = combat.state().attachedEffects.at( -1 );
+		if ( !effect || effect.gid !== localGid ) return;
+		macroCoating.tried.delete( effect.skill );
+		macroCoating.parked.delete( effect.skill );
+		if ( macroCoating.pending?.skill === effect.skill ) macroCoating.pending = undefined;
 	}
 	/*
 ================
@@ -8893,9 +8911,8 @@ Try each usable coating once per initiation and never swap the attacking gear.
 		const pending = macroCoating.pending;
 		if ( pending && pending.until > now ) return true;
 		if ( pending ) {
-			// The server never opened this coating. Park it for this target, so an
-			// unanswered cast costs one attack instead of one per attack.
-			macroCoating.tried.add( pending.skill );
+			// No open in the short window, or no attachment in the longer one.
+			// Park it so an incomplete cast delays only one attack on this target.
 			macroCoating.parked.add( pending.skill );
 			macroCoating.pending = undefined;
 		}
@@ -8915,7 +8932,7 @@ Try each usable coating once per initiation and never swap the attacking gear.
 				return true;
 			}
 			macroCoating.tried.add( skill );
-			macroCoating.pending = { skill, until: now + MACRO_COATING_HOLD_MS, opened: false };
+			macroCoating.pending = { skill, until: now + MACRO_COATING_OPEN_MS, opened: false };
 			return true;
 		}
 		return false;

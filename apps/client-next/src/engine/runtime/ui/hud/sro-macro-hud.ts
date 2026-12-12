@@ -59,14 +59,12 @@ import {
 } from "@/engine/foundation/gameplay/sro-macro-skill";
 export { macroSkillFitsPage } from "@/engine/foundation/gameplay/sro-macro-skill";
 import {
-	HUNT_BERSERK_ALL,
 	HUNT_BERSERK_MODES,
-	HUNT_BYTE_BERSERK,
 	HUNT_MONSTER_PRIORITIES,
 	type HuntBerserkMode,
 	type HuntMonsterPriority
 } from "@/engine/foundation/gameplay/sro-macro-hunt";
-import type { MacroPreferences } from "@/engine/foundation/ui/experimental-options";
+import type { ExperimentalOptions } from "@/engine/foundation/ui/experimental-options";
 import type { UiControl, UiRect } from "@/engine/contracts/ui";
 
 export const MACRO_ID = "sro-macro:";
@@ -250,21 +248,11 @@ export const MACRO_HUNT_PREFERENCES = [
 	{ key: "macroMunitionReturn", caption: "Auto - Return below 10 ammo" }
 ] as const;
 export type MacroHuntPreference = (typeof MACRO_HUNT_PREFERENCES)[number]["key"];
-export type MacroCheckPreference = MacroHuntPreference;
-
-/*
-================
-macroBerserkChoice
-
-Present an existing native choice until a Macro-specific choice has been saved.
-================
-*/
-export function macroBerserkChoice(
-	settings: MacroSettings,
-	mode: HuntBerserkMode | null | undefined
-): HuntBerserkMode {
-	return mode ?? ((settings.hunt[HUNT_BYTE_BERSERK] ?? HUNT_BERSERK_ALL) === HUNT_BERSERK_ALL ? "all" : "none");
-}
+export type MacroHuntPolicy = "macroBerserkMode" | "macroMonsterPriority";
+export type MacroHuntPreferences = Pick<
+	ExperimentalOptions,
+	MacroHuntPreference | MacroHuntPolicy | "macroHuntPolicies"
+>;
 export const MACRO_HUNT_PREFERENCE_ID = MACRO_ID + "hunt-preference:";
 export const MACRO_HUNT_PRIORITY_CAPTION = "Configure Monster Priority";
 
@@ -304,15 +292,15 @@ export interface MacroHudState {
 	readonly acquiredScroll: number;
 	readonly skillScroll: number;
 	readonly draft: MacroSettings | null;
-	readonly preferenceDraft: Partial<MacroPreferences>;
+	readonly huntPreferenceDraft: Partial<MacroHuntPreferences>;
 }
 
 /*
 ================
 MacroAcquiredBoardSkill
 
-One skill-board cell (skillUi.json). The authored series is the mastery
-and row; the column is the book's position in that series.
+One skill-board cell (skillUi.json) used to order the acquired list the
+way the Skills window lays out mastery rows.
 ================
 */
 export interface MacroAcquiredBoardSkill {
@@ -348,9 +336,8 @@ The learned skills the skill tab offers. INFERENCE: the v1.696 acquired
 list (CNIFMacroAutoSkillWnd) is not read. Exclude racial base attacks,
 ground-target rows (Ghost Walk), and passives — the macro cast path skips
 all three. Instant self-buffs (Grass Walk, Castle Shield: actionMs omitted)
-stay on their cooldown. Emit each authored series at its first learned
-member, ordered by book and then rank. Unrelated skills retain their
-learned order, even when board metadata is unavailable for them.
+stay on their cooldown. Optional board rows sort the list in Skills-window
+order so shield buffs are not buried by learn order.
 ================
 */
 export function macroAcquiredSkills(
@@ -358,23 +345,20 @@ export function macroAcquiredSkills(
 	index: ReadonlyMap<number, SkillMetadata> | undefined,
 	board: readonly MacroAcquiredBoardSkill[] = []
 ): SkillMetadata[] {
-	const byId = new Map( board.map( row => [ row.id, row ] as const ) );
-	const groups = new Map<string | number, { skill: SkillMetadata; column: number; }[]>();
+	const out: SkillMetadata[] = [];
 	const seen = new Set<number>();
 	for ( const id of learned ) {
 		if ( seen.has( id ) ) continue;
 		seen.add( id );
 		const skill = index?.get( id );
 		if ( !skill || !macroSkillCastable( skill ) ) continue;
-		const cell = byId.get( id );
-		const key = cell ? `${cell.mastery}:${cell.row}` : id;
-		let entries = groups.get( key );
-		if ( !entries ) groups.set( key, entries = [] );
-		entries.push( { skill, column: cell?.column ?? 0 } );
+		out.push( skill );
 	}
-	return Array.from( groups.values() ).flatMap( entries =>
-		entries.sort( ( a, b ) => a.column - b.column || a.skill.level - b.skill.level ).map( entry => entry.skill )
-	);
+	if ( board.length ) {
+		const order = new Map( board.map( ( row, i ) => [ row.id, i ] as const ) );
+		out.sort( ( a, b ) => (order.get( a.id ) ?? 1e9) - (order.get( b.id ) ?? 1e9) );
+	}
+	return out;
 }
 
 /*
@@ -508,7 +492,7 @@ export function createSroMacroHud() {
 	let acquiredScroll = 0;
 	let skillScroll = 0;
 	let draft: MacroSettings | null = null;
-	let preferenceDraft: Partial<MacroPreferences> = {};
+	let huntPreferenceDraft: Partial<MacroHuntPreferences> = {};
 
 	let skillHover: { id: string; due: number; ready: boolean; } | null = null;
 
@@ -516,7 +500,7 @@ export function createSroMacroHud() {
 		skillHover = null;
 		window = "none";
 		draft = null;
-		preferenceDraft = {};
+		huntPreferenceDraft = {};
 	};
 	const editDraft = ( change: ( settings: MacroSettings ) => MacroSettings ) => {
 		if ( draft ) draft = change( draft );
@@ -529,37 +513,40 @@ state
 ================
 		*/
 		state(): MacroHudState {
-			return { window, tab, potionPage, skillPage, acquiredScroll, skillScroll, draft, preferenceDraft };
+			return { window, tab, potionPage, skillPage, acquiredScroll, skillScroll, draft, huntPreferenceDraft };
 		},
 		/*
 ================
-togglePreference
+toggleHuntPreference
 
-Draft the options of the active Macro page without altering the native wire settings.
+These port-only controls edit the same browser preferences as Experimental.
+Keep the draft with the macro window, never in the native wire settings.
 ================
 		*/
-		togglePreference( id: string, saved: MacroPreferences ) {
-			if ( window !== "options" || !draft || !macroAvailable( draft, tab ) ) return false;
-			if ( tab === MACRO_HUNT && id === MACRO_HUNT_PREFERENCE_ID + "macroBerserkMode" ) {
-				const held = macroBerserkChoice( draft, preferenceDraft.macroBerserkMode ?? saved.macroBerserkMode );
-				preferenceDraft = {
-					...preferenceDraft,
+		toggleHuntPreference( id: string, saved: MacroHuntPreferences ) {
+			if ( window !== "options" || tab !== MACRO_HUNT || !draft || !macroAvailable( draft, MACRO_HUNT ) ) {
+				return false;
+			}
+			if ( saved.macroHuntPolicies && id === MACRO_HUNT_PREFERENCE_ID + "macroBerserkMode" ) {
+				const held = huntPreferenceDraft.macroBerserkMode ?? saved.macroBerserkMode;
+				huntPreferenceDraft = {
+					...huntPreferenceDraft,
 					macroBerserkMode: nextHuntPreference( HUNT_BERSERK_MODES, held )
 				};
 				return true;
 			}
-			if ( tab === MACRO_HUNT && id === MACRO_HUNT_PREFERENCE_ID + "macroMonsterPriority" ) {
-				const held = preferenceDraft.macroMonsterPriority ?? saved.macroMonsterPriority;
-				preferenceDraft = {
-					...preferenceDraft,
+			if ( saved.macroHuntPolicies && id === MACRO_HUNT_PREFERENCE_ID + "macroMonsterPriority" ) {
+				const held = huntPreferenceDraft.macroMonsterPriority ?? saved.macroMonsterPriority;
+				huntPreferenceDraft = {
+					...huntPreferenceDraft,
 					macroMonsterPriority: nextHuntPreference( HUNT_MONSTER_PRIORITIES, held )
 				};
 				return true;
 			}
-			if ( tab !== MACRO_HUNT ) return false;
-			const key = MACRO_HUNT_PREFERENCES.find( row => id === MACRO_HUNT_PREFERENCE_ID + row.key )?.key;
-			if ( !key ) return false;
-			preferenceDraft = { ...preferenceDraft, [key]: !(preferenceDraft[key] ?? saved[key]) };
+			const entry = MACRO_HUNT_PREFERENCES.find( row => id === MACRO_HUNT_PREFERENCE_ID + row.key );
+			if ( !entry ) return false;
+			const key = entry.key;
+			huntPreferenceDraft = { ...huntPreferenceDraft, [key]: !(huntPreferenceDraft[key] ?? saved[key]) };
 			return true;
 		},
 		/*

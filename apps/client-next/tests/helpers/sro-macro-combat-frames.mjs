@@ -60,9 +60,18 @@ attachment has a separate token, as in acceptInstantSelfEffect.
 ================
 */
 export function attachCoating( g, gid, skill, castToken, now ) {
-	const effectToken = castToken + 1;
-	const release = new Uint8Array( 10 ), attach = new Uint8Array( 12 ), close = new Uint8Array( 6 );
-	const phase = new DataView( release.buffer ), effect = new DataView( attach.buffer );
+	finishCoatingCast( g, gid, castToken, now );
+	publishCoatingEffect( g, gid, skill, castToken, now );
+}
+
+/*
+================
+finishCoatingCast
+================
+*/
+export function finishCoatingCast( g, gid, castToken, now ) {
+	const release = new Uint8Array( 10 ), close = new Uint8Array( 6 );
+	const phase = new DataView( release.buffer );
 	release[0] = 1;
 	phase.setUint32( 1, castToken, true );
 	phase.setUint32( 5, gid, true );
@@ -70,6 +79,16 @@ export function attachCoating( g, gid, skill, castToken, now ) {
 	new DataView( close.buffer ).setUint32( 2, castToken, true );
 	g.receive( { opcode: 0xb505, payload: release }, now );
 	g.receive( { opcode: 0xb505, payload: close }, now );
+}
+
+/*
+================
+publishCoatingEffect
+================
+*/
+export function publishCoatingEffect( g, gid, skill, castToken, now ) {
+	const effectToken = castToken + 1;
+	const attach = new Uint8Array( 12 ), effect = new DataView( attach.buffer );
 	effect.setUint32( 0, gid, true );
 	effect.setUint32( 4, skill, true );
 	effect.setUint32( 8, effectToken, true );

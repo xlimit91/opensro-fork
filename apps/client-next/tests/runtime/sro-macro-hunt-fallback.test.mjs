@@ -9,7 +9,7 @@ import "../helpers/native-source-loader.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { product } from "../helpers/navigation-fixture.mjs";
-import { attachCoating, castAt, monsterHit, releaseHit } from "../helpers/sro-macro-combat-frames.mjs";
+import { attachCoating, castAt, finishCoatingCast, publishCoatingEffect } from "../helpers/sro-macro-combat-frames.mjs";
 import { macroAnswer, macroReplay } from "../helpers/sro-macro-frames.mjs";
 
 const { createGameplay } = await import(
@@ -435,5 +435,70 @@ test("an unanswered imbue costs one attack, then never delays another on that ta
 	g.step( 10000, local );
 	assert.equal( actions().filter( value => value === 1 ).length >= 3, true, "swings keep coming" );
 	assert.equal( presses(), 1 );
+	g.dispose();
+});
+
+test("an admitted imbue holds the first swing past the no-answer deadline", () => {
+	const { g, local, other, sent } = huntWorld( 1, false, false, {
+		basic: RANGED_BASICS[0],
+		coating: FIRE_COATING,
+		stacks: [ [ 7, ARROWS, 25 ] ]
+	} );
+	other.appearanceState = [ 2, 0, 0 ];
+	g.step( 10, local );
+	g.step( 110, local );
+	const actions = () => sent.filter( row => row.opcode === ACTION ).map( row => row.payload[1] );
+	assert.deepEqual( actions(), [ 4 ] );
+	g.receive( castAt( local.gid, local.gid, 61, FIRE_COATING.id ), 610 );
+	finishCoatingCast( g, local.gid, 61, 620 );
+	g.step( 750, local );
+	assert.deepEqual( actions(), [ 4 ], "admission extends the wait but cannot release the first swing" );
+	publishCoatingEffect( g, local.gid, FIRE_COATING.id, 61, 1010 );
+	g.step( 1011, local );
+	assert.deepEqual( actions(), [ 4, 1 ], "only the attachment releases the swing" );
+	g.step( 4011, local );
+	assert.deepEqual( actions(), [ 4, 1, 1 ], "an attached coating is not recast on a later swing" );
+	g.receive( { opcode: 0xb6a0, payload: Uint8Array.of( 1, 62, 0, 0, 0 ) }, 10200 );
+	g.step( 12000, local );
+	assert.deepEqual( actions(), [ 4, 1, 1, 4 ], "expiry re-arms the coating on the same monster" );
+	g.dispose();
+});
+
+test("an imbue that attaches and expires between hunt ticks can be recast at the same target", () => {
+	const { g, local, other, sent } = huntWorld( 1, false, false, {
+		basic: RANGED_BASICS[0],
+		coating: FIRE_COATING,
+		stacks: [ [ 7, ARROWS, 25 ] ]
+	} );
+	other.appearanceState = [ 2, 0, 0 ];
+	g.step( 10, local );
+	g.step( 110, local );
+	g.receive( castAt( local.gid, local.gid, 61, FIRE_COATING.id ), 150 );
+	attachCoating( g, local.gid, FIRE_COATING.id, 61, 200 );
+	g.receive( { opcode: 0xb6a0, payload: Uint8Array.of( 1, 62, 0, 0, 0 ) }, 10200 );
+	g.step( 10201, local );
+	assert.deepEqual( macroSkillPresses( sent ), [ FIRE_COATING.id, FIRE_COATING.id ] );
+	assert.deepEqual( sent.filter( row => row.opcode === ACTION ).map( row => row.payload[1] ), [ 4, 4 ] );
+	g.dispose();
+});
+
+test("an admitted imbue without an attachment still has a bounded wait", () => {
+	const { g, local, other, sent } = huntWorld( 1, false, false, {
+		basic: RANGED_BASICS[0],
+		coating: FIRE_COATING,
+		stacks: [ [ 7, ARROWS, 25 ] ]
+	} );
+	other.appearanceState = [ 2, 0, 0 ];
+	g.step( 10, local );
+	g.step( 110, local );
+	const actions = () => sent.filter( row => row.opcode === ACTION ).map( row => row.payload[1] );
+	g.receive( castAt( local.gid, local.gid, 61, FIRE_COATING.id ), 610 );
+	finishCoatingCast( g, local.gid, 61, 620 );
+	g.step( 8609, local );
+	assert.deepEqual( actions(), [ 4 ] );
+	g.step( 8610, local );
+	assert.deepEqual( actions(), [ 4, 1 ], "the attachment wait ends even if the effect never arrives" );
+	g.step( 12000, local );
+	assert.deepEqual( actions(), [ 4, 1, 1 ], "the same target is not delayed again" );
 	g.dispose();
 });

@@ -49,12 +49,10 @@ export {
 	ITEM_SLOT_PREFIXES,
 	itemCount,
 	itemEffects,
-	itemIcon,
 	nativeItem,
 	type ItemSlotContext
 } from "./item-slot";
 export { drawLabelFit, fittedLabel, labelFit, type LabelFit } from "./label-fit";
-export { macroSlotPaint, type MacroSlotPaint } from "./macro-slot-paint";
 
 /*
 ================

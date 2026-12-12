@@ -407,51 +407,29 @@ test("the predicted run-up defaults on and reaches only the worker's slice", () 
 	assert.equal( "predictedRunUp" in experimentalVideo( on ), false );
 });
 
-test("legacy Macro settings migrate without retaining Experimental gates", () => {
-	const legacy = {
-		macroSkillEditor: false,
-		macroHuntPolicies: true,
-		macroBerserkMode: "giant",
-		macroMonsterPriority: "weakest",
-		macroStayInCenter: true,
-		macroDotLimit: "true",
-		macroMunitionReturn: true,
+test("saved Macro hunt policies remain gated in Experimental and the old imbue switch is ignored", () => {
+	const stored = {
 		macroAttackOnlyImbue: true,
-		sroMacro: false,
-		warlockDotIcons: true
-	};
-	const migrated = experimentalOptions( legacy );
-	for (
-		const retired of [
-			"macroSkillEditor",
-			"macroHuntPolicies",
-			"macroStayInCenter",
-			"macroDotLimit",
-			"macroMunitionReturn",
-			"macroBerserkMode",
-			"macroMonsterPriority"
-		]
-	) {
-		assert.ok( !(retired in migrated), retired );
-	}
-	assert.deepEqual( migrated.macroPreferences, {
 		macroBerserkMode: "giant",
-		macroMonsterPriority: "weakest",
-		macroStayInCenter: true,
-		macroDotLimit: false,
-		macroMunitionReturn: true
-	} );
-	// The imbue is the Macro's standard behaviour now: no row, no key, no gate.
-	assert.ok( !("macroAttackOnlyImbue" in migrated), "the retired flag is not an option" );
-	assert.equal( migrated.sroMacro, false );
-	assert.equal( migrated.warlockDotIcons, true );
-	assert.deepEqual( experimentalOptions( JSON.parse( JSON.stringify( migrated ) ) ), migrated );
-	assert.equal( experimentalGameplay( migrated ).macroBerserkMode, "giant" );
-	assert.ok( !("macroAttackOnlyImbue" in experimentalGameplay( migrated )), "no wire/gameplay gate either" );
-	assert.equal(
-		experimentalGameplay( experimentalOptions( { ...legacy, macroHuntPolicies: false } ) ).macroBerserkMode,
-		undefined
-	);
+		macroMonsterPriority: "weakest"
+	};
+	const off = experimentalOptions( stored );
+	assert.equal( off.macroHuntPolicies, false );
+	assert.equal( experimentalGameplay( off ).macroBerserkMode, undefined );
+	assert.equal( experimentalGameplay( off ).macroMonsterPriority, undefined );
+	const on = experimentalGameplay( experimentalOptions( { ...stored, macroHuntPolicies: true } ) );
+	assert.equal( on.macroBerserkMode, "giant" );
+	assert.equal( on.macroMonsterPriority, "weakest" );
+	assert.ok( !Object.hasOwn( off, "macroAttackOnlyImbue" ) );
+	assert.ok( !Object.hasOwn( on, "macroAttackOnlyImbue" ) );
+});
+
+test("the Macro skill editor is explicitly opt-in and stays in the UI", () => {
+	assert.equal( experimentalOptions().macroSkillEditor, false );
+	assert.equal( experimentalOptions( { macroSkillEditor: "true" } ).macroSkillEditor, false );
+	const on = experimentalOptions( { macroSkillEditor: true } );
+	assert.equal( on.macroSkillEditor, true );
+	assert.equal( "macroSkillEditor" in experimentalGameplay( on ), false );
 });
 
 test("dungeon floor footsteps stay off unless explicitly turned on", () => {
