@@ -247,7 +247,7 @@ test("six tabs group every preference once, in the spec's sections", () => {
 	assert.equal( keys.length, 90 );
 	const combat = EXPERIMENTAL_TABS[2].sections.find( section => section.title === "Combat" );
 	assert.equal( combat?.rows.find( row => row.key === "warlockDotIcons" )?.origin, "custom" );
-	assert.ok( !combat?.rows.some( row => row.id === "experimental-macro-attack-only-imbue" ) );
+	assert.ok( !combat?.rows.some( row => String( row.id ) === "experimental-macro-attack-only-imbue" ) );
 	assert.equal( combat?.rows.find( row => row.key === "macroSkillEditor" )?.origin, "custom" );
 	assert.equal( combat?.rows.find( row => row.key === "pvpQueue" )?.origin, "custom" );
 	const { macroBerserkMode, macroMonsterPriority, ...rowDefaults } = OFF;
